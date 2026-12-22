@@ -1,106 +1,332 @@
-import os
-import threading
-import asyncio
-import time
-import requests
-from http.server import HTTPServer, SimpleHTTPRequestHandler
-
-from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
-import yfinance as yf
+import MetaTrader5 as mt5
 import pandas as pd
+import numpy as np
+import requests
+import time
+from datetime import datetime
 
-TOKEN = os.environ.get("BOT_TOKEN")
-CHAT_ID = None
+# =================================
+# ROBOT SETTINGS
+# =================================
 
-# --- Keep Render alive ---
-def keep_alive():
-    port = int(os.environ.get("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), SimpleHTTPRequestHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+SYMBOLS = ["EURUSD", "GBPUSD", "XAUUSD"]
 
-# --- Send signal ---
-def send_signal(text):
-    global CHAT_ID
-    if not TOKEN or not CHAT_ID:
+TIMEFRAME = mt5.TIMEFRAME_M5
+CANDLE_COUNT = 300
+
+UPDATE_SECONDS = 300
+
+MAX_SPREAD_POINTS = 35
+
+# Telegram settings
+TELEGRAM_TOKEN = "YOUR_BOT_TOKEN"
+TELEGRAM_CHAT_ID = "YOUR_CHAT_ID"
+
+# =================================
+# TELEGRAM NOTIFICATIONS
+# =================================
+
+def send_message(message):
+
+    if "YOUR_BOT_TOKEN" in TELEGRAM_TOKEN:
+        print(message)
         return
+
+    url = (
+        f"https://api.telegram.org/bot"
+        f"{TELEGRAM_TOKEN}/sendMessage"
+    )
+
+    data = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": message
+    }
+
     try:
-        requests.post(
-            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-            json={"chat_id": CHAT_ID, "text": text},
-            timeout=10,
-        )
-    except Exception:
-        pass
+        requests.post(url, data=data, timeout=15)
+    except Exception as error:
+        print("Telegram error:", error)
 
-MARKETS = {
-    "BTC": "BTC-USD",
-    "ETH": "ETH-USD",
-    "SOL": "SOL-USD",
-    "EUR/USD": "EURUSD=X",
-    "GBP/USD": "GBPUSD=X",
-    "USD/JPY": "USDJPY=X",
-    "XAU/USD": "GC=F",
-}
 
-def check_market(symbol, name):
-    try:
-        df = yf.download(symbol, period="2d", interval="15m", progress=False)
-        if df is None or len(df) < 50:
-            return
-        close = df["Close"].flatten()
-        delta = close.diff()
-        gain = delta.where(delta > 0, 0).rolling(14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-        rs = gain / loss
-        rsi = 100 - (100 / (1 + rs))
-        ema = close.ewm(span=50).mean()
-        last_rsi = float(rsi.iloc[-1])
-        price = float(close.iloc[-1])
-        prev_price = float(close.iloc[-2])
-        prev_ema = float(ema.iloc[-2])
-        last_ema = float(ema.iloc[-1])
-        crossed_up = prev_price < prev_ema and price > last_ema
-        crossed_down = prev_price > prev_ema and price < last_ema
-        if crossed_up and last_rsi < 35:
-            send_signal(f"🟢 BUY {name}\nPrice: {price:.4f}\nRSI: {last_rsi:.1f} (oversold) + crossed above EMA50")
-        elif crossed_down and last_rsi > 65:
-            send_signal(f"🔴 SELL {name}\nPrice: {price:.4f}\nRSI: {last_rsi:.1f} (overbought) + crossed below EMA50")
-    except Exception:
-        pass
+# =================================
+# CONNECT TO MT5
+# =================================
 
-def signal_loop():
+def connect_mt5():
+
     while True:
-        for name, sym in MARKETS.items():
-            check_market(sym, name)
-        time.sleep(900)
 
-# --- Bot commands ---
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global CHAT_ID
-    CHAT_ID = update.effective_user.id
-    await update.message.reply_text("Bot is live ✅\nI will send you BUY / SELL signals every 15 min for BTC, ETH, SOL, EUR/USD, GBP/USD, USD/JPY, GOLD.\nYour ID is: " + str(CHAT_ID))
+        if mt5.initialize():
 
-async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(f"Your ID is: {update.effective_user.id}")
+            print("Connected to MT5!")
+            return True
 
-async def scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Scanning all markets now... give me 30 sec ⏳")
-    found = 0
-    for name, sym in MARKETS.items():
-        before = len(str(CHAT_ID))
-        check_market(sym, name)
-        found += 1
-    await update.message.reply_text(f"Scan done ✅ Checked {found} markets. If no signal came through, no market was at support/resistance right now.")
+        print("MT5 connection failed:", mt5.last_error())
+
+        time.sleep(30)
+
+
+# =================================
+# MARKET ANALYSIS
+# =================================
+
+def analyse_market(symbol):
+
+    if not mt5.symbol_select(symbol, True):
+        return f"{symbol}: NO TRADE - Symbol unavailable"
+
+    rates = mt5.copy_rates_from_pos(
+        symbol,
+        TIMEFRAME,
+        0,
+        CANDLE_COUNT
+    )
+
+    if rates is None or len(rates) < 220:
+        return f"{symbol}: NO TRADE - Insufficient data"
+
+    df = pd.DataFrame(rates)
+
+    # Exclude the currently forming candle
+    df = df.iloc[:-1].copy()
+
+    # EMA indicators
+    df["EMA50"] = df["close"].ewm(
+        span=50, adjust=False
+    ).mean()
+
+    df["EMA200"] = df["close"].ewm(
+        span=200, adjust=False
+    ).mean()
+
+    # RSI
+    delta = df["close"].diff()
+
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+
+    avg_gain = gain.ewm(
+        alpha=1/14, adjust=False
+    ).mean()
+
+    avg_loss = loss.ewm(
+        alpha=1/14, adjust=False
+    ).mean()
+
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+
+    df["RSI"] = 100 - (100 / (1 + rs))
+
+    # MACD
+    ema12 = df["close"].ewm(
+        span=12, adjust=False
+    ).mean()
+
+    ema26 = df["close"].ewm(
+        span=26, adjust=False
+    ).mean()
+
+    df["MACD"] = ema12 - ema26
+
+    df["SIGNAL"] = df["MACD"].ewm(
+        span=9, adjust=False
+    ).mean()
+
+    # ATR
+    previous_close = df["close"].shift(1)
+
+    tr = pd.concat([
+        df["high"] - df["low"],
+        (df["high"] - previous_close).abs(),
+        (df["low"] - previous_close).abs()
+    ], axis=1).max(axis=1)
+
+    df["ATR"] = tr.rolling(14).mean()
+
+    last = df.iloc[-1]
+
+    # Market information
+    tick = mt5.symbol_info_tick(symbol)
+    info = mt5.symbol_info(symbol)
+
+    if tick is None or info is None:
+        return f"{symbol}: NO TRADE - Missing price data"
+
+    if time.time() - tick.time > 120:
+        return f"{symbol}: NO TRADE - Stale market data"
+
+    spread = (tick.ask - tick.bid) / info.point
+
+    if spread > MAX_SPREAD_POINTS:
+        return f"{symbol}: NO TRADE - Spread too high"
+
+    # Indicator validation
+    if pd.isna(last["RSI"]) or pd.isna(last["ATR"]):
+        return f"{symbol}: NO TRADE - Invalid indicators"
+
+    if last["ATR"] <= 0:
+        return f"{symbol}: NO TRADE - Invalid volatility"
+
+    # Trend analysis
+    bullish = (
+        last["EMA50"] > last["EMA200"]
+        and last["close"] > last["EMA50"]
+    )
+
+    bearish = (
+        last["EMA50"] < last["EMA200"]
+        and last["close"] < last["EMA50"]
+    )
+
+    macd_bullish = last["MACD"] > last["SIGNAL"]
+    macd_bearish = last["MACD"] < last["SIGNAL"]
+
+    rsi = last["RSI"]
+
+    # Signal generation
+    signal = "NO TRADE"
+    confidence = 0
+    reason = "Indicators do not agree"
+
+    if bullish and macd_bullish and 50 < rsi < 70:
+
+        signal = "BUY"
+        confidence = 75
+        reason = "Bullish trend and momentum confirmed"
+
+    elif bearish and macd_bearish and 30 < rsi < 50:
+
+        signal = "SELL"
+        confidence = 75
+        reason = "Bearish trend and momentum confirmed"
+
+    # Avoid overextended conditions
+    if rsi >= 70 or rsi <= 30:
+
+        signal = "NO TRADE"
+        confidence = 0
+        reason = "Market potentially overextended"
+
+    # Calculate indicative risk levels
+    entry = (tick.ask + tick.bid) / 2
+
+    if signal == "BUY":
+
+        stop_loss = entry - (2 * last["ATR"])
+        take_profit = entry + (3 * last["ATR"])
+
+    elif signal == "SELL":
+
+        stop_loss = entry + (2 * last["ATR"])
+        take_profit = entry - (3 * last["ATR"])
+
+    else:
+
+        stop_loss = 0
+        take_profit = 0
+
+    # Report
+    report = f"""
+🤖 MT5 MARKET ANALYST
+
+Symbol: {symbol}
+Time: {datetime.now().strftime('%H:%M:%S')}
+
+Market Price: {entry}
+Trend: {"BULLISH" if bullish else "BEARISH" if bearish else "SIDEWAYS"}
+
+RSI: {rsi:.2f}
+MACD: {last['MACD']:.6f}
+ATR: {last['ATR']:.6f}
+
+Spread: {spread:.1f} points
+
+━━━━━━━━━━━━━━━━
+
+SIGNAL: {signal}
+
+Confidence: {confidence}%
+
+Reason: {reason}
+
+"""
+
+    if signal != "NO TRADE":
+
+        report += f"""
+Entry Reference: {entry}
+Stop Loss Reference: {stop_loss}
+Take Profit Reference: {take_profit}
+"""
+
+    else:
+
+        report += "WAIT FOR BETTER MARKET CONDITIONS."
+
+    return report
+
+
+# =================================
+# MAIN ROBOT
+# =================================
 
 def main():
-    keep_alive()
-    threading.Thread(target=signal_loop, daemon=True).start()
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("id", get_id))
-    app.add_handler(CommandHandler("scan", scan))
-    app.run_polling()
+
+    connect_mt5()
+
+    send_message("🤖 MT5 MARKET ROBOT STARTED")
+
+    while True:
+
+        try:
+
+            print("\nStarting market analysis...")
+
+            for symbol in SYMBOLS:
+
+                try:
+
+                    report = analyse_market(symbol)
+
+                    print(report)
+
+                    send_message(report)
+
+                except Exception as error:
+
+                    print(symbol, "Analysis error:", error)
+
+                    send_message(
+                        f"⚠️ {symbol}: Analysis error. "
+                        "No trading signal issued."
+                    )
+
+            print("Next update in 5 minutes.")
+
+        except Exception as error:
+
+            print("Robot error:", error)
+
+            send_message(
+                f"⚠️ Robot error: {error}"
+            )
+
+        time.sleep(UPDATE_SECONDS)
+
+
+# =================================
+# START
+# =================================
 
 if __name__ == "__main__":
-    main()
+
+    try:
+        main()
+
+    except KeyboardInterrupt:
+
+        print("Robot stopped.")
+
+    finally:
+
+        mt5.shutdown()
