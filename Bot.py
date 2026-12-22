@@ -73,7 +73,15 @@ async def auto_loop(app):
             print(f"Auto check error: {e}")
         await asyncio.sleep(300)
 
+async def post_init(app):
+    asyncio.create_task(auto_loop(app))
+
 async def main():
+    app = ApplicationBuilder().token(TOKEN).post_init(post_init).build()
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("scan", scan_cmd))
+    print("Bot is running on Render 24/7...")
+    await app.run_polling()
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("scan", scan_cmd))
