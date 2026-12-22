@@ -64,11 +64,9 @@ async def auto_loop(app):
                 elif dist_sup < 1.5:
                     new_state = "at_sup"
                     msg = f"⚠️ Gold at Support {support:.2f}\nPrice: {current:.2f}\nWatch for bounce/break"
-                if msg and last_alert_state != new_state:
+                if msg:
                     await app.bot.send_message(chat_id=chat_id_saved, text=msg)
                     last_alert_state = new_state
-                elif new_state == "none":
-                    last_alert_state = "none"
         except Exception as e:
             print(f"Auto check error: {e}")
         await asyncio.sleep(300)
