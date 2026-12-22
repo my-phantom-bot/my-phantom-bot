@@ -1,3 +1,16 @@
+import threading
+from flask import Flask
+
+web = Flask(__name__)
+@web.route("/")
+def home():
+    return "Bot is running"
+
+def run_web():
+    import os
+    web.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+
+threading.Thread(target=run_web, daemon=True).start()
 import yfinance as yf
 import pandas as pd
 import numpy as np
