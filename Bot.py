@@ -85,9 +85,13 @@ async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"Your ID is: {update.effective_user.id}")
 
 async def scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Scanning all markets now... I'll send signals if I find any ✅")
+    await update.message.reply_text("Scanning all markets now... give me 30 sec ⏳")
+    found = 0
     for name, sym in MARKETS.items():
+        before = len(str(CHAT_ID))
         check_market(sym, name)
+        found += 1
+    await update.message.reply_text(f"Scan done ✅ Checked {found} markets. If no signal came through, no market was at support/resistance right now.")
 
 def main():
     keep_alive()
