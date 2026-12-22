@@ -1,4 +1,1 @@
-python-telegram-bot
-requests
-yfinance
-pandas
+MetaTrader5 pandas numpy requests 
