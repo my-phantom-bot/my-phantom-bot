@@ -1,4 +1,5 @@
 python-telegram-bot[job-queue]
 yfinance
 pandas
-numpy 
+numpy
+flask 
