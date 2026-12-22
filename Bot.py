@@ -84,12 +84,18 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"Your ID is: {update.effective_user.id}")
 
+async def scan(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Scanning all markets now... I'll send signals if I find any ✅")
+    for name, sym in MARKETS.items():
+        check_market(sym, name)
+
 def main():
     keep_alive()
     threading.Thread(target=signal_loop, daemon=True).start()
     app = ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("id", get_id))
+    app.add_handler(CommandHandler("scan", scan))
     app.run_polling()
 
 if __name__ == "__main__":
