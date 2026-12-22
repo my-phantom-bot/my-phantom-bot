@@ -73,8 +73,8 @@ async def auto_loop(app):
             print(f"Auto check error: {e}")
         await asyncio.sleep(300)
 
-def post_init(app):
-    asyncio.create_task(auto_loop(app))
+async def post_init(app):
+    pass
 
 def main():
     app = ApplicationBuilder().token(TOKEN).post_init(post_init).build()
