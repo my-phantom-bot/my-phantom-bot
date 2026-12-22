@@ -82,12 +82,6 @@ async def main():
     app.add_handler(CommandHandler("scan", scan_cmd))
     print("Bot is running on Render 24/7...")
     await app.run_polling()
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CommandHandler("scan", scan_cmd))
-    asyncio.create_task(auto_loop(app))
-    print("Bot is running on Render 24/7...")
-    await app.run_polling()
 
 if __name__ == "__main__":
     asyncio.run(main())
