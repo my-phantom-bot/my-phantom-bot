@@ -82,7 +82,7 @@ async def post_init(app):
     pass
 
 def main():
-        keep_alive()
+    keep_alive()
     app = ApplicationBuilder().token(TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("scan", scan_cmd))
